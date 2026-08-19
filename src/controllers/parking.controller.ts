@@ -1,0 +1,206 @@
+import { Request, Response } from 'express';
+import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { AiService } from '../services/ai.service';
+
+const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/parking_db';
+const pool = new Pool({ connectionString });
+const adapter = new PrismaPg(pool);
+const prisma = new PrismaClient({ adapter });
+
+const aiService = new AiService();
+
+// Función auxiliar para calcular el IoU (Intersection over Union) entre dos rectángulos
+function calculateIoU(box1: any, box2: any): number {
+  const xA = Math.max(box1.x1, box2.x1);
+  const yA = Math.max(box1.y1, box2.y1);
+  const xB = Math.min(box1.x2, box2.x2);
+  const yB = Math.min(box1.y2, box2.y2);
+
+  const interArea = Math.max(0, xB - xA) * Math.max(0, yB - yA);
+
+  const box1Area = (box1.x2 - box1.x1) * (box1.y2 - box1.y1);
+  const box2Area = (box2.x2 - box2.x1) * (box2.y2 - box2.y1);
+
+  const iou = interArea / (box1Area + box2Area - interArea);
+  return iou;
+}
+
+export class ParkingController {
+  
+  /**
+   * Sube una imagen y la analiza mediante la IA, sin guardar en BD (Para pruebas).
+   */
+  public async analyzeOnly(req: Request, res: Response): Promise<void> {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'No se ha subido ninguna imagen' });
+        return;
+      }
+      const imagePath = req.file.path;
+      const result = await aiService.analyzeParkingImage(imagePath);
+      
+      res.status(200).json({
+        message: 'Análisis de prueba exitoso',
+        data: result,
+      });
+    } catch (error: any) {
+      console.error('[ParkingController] Error en analyzeOnly:', error);
+      res.status(500).json({ error: 'Error interno del servidor', details: error.message });
+    }
+  }
+
+  /**
+   * Sube una imagen, la analiza mediante la IA y guarda/actualiza los espacios individuales en BD.
+   */
+  public async uploadAndAnalyze(req: Request, res: Response): Promise<void> {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'No se ha subido ninguna imagen' });
+        return;
+      }
+
+      let { parkingName } = req.body;
+      if (!parkingName) {
+        parkingName = 'Principal'; // Valor por defecto si el usuario no proporciona uno
+      }
+
+      const imagePath = req.file.path;
+
+      // 1. Llamar al servicio de IA
+      const aiResult = await aiService.analyzeParkingImage(imagePath);
+      const { detections, freeSpaces, occupiedSpaces, totalSpaces } = aiResult;
+
+      // 2. Obtener espacios actuales de este estacionamiento
+      const existingSpaces = await prisma.parkingSpace.findMany({
+        where: { parkingName }
+      });
+
+      // 3. Emparejamiento (Tracking) de los cajones detectados contra los existentes en la base de datos
+      const matchedDetections = new Set<number>();
+      let newSpacesCount = existingSpaces.length;
+
+      const IOU_THRESHOLD = 0.5;
+
+      for (let i = 0; i < detections.length; i++) {
+        const det = detections[i];
+        const detBox = { x1: det.bbox[0], y1: det.bbox[1], x2: det.bbox[2], y2: det.bbox[3] };
+        
+        let bestMatch = null;
+        let bestIou = 0;
+
+        for (const space of existingSpaces) {
+          const spaceBox = { x1: space.x1, y1: space.y1, x2: space.x2, y2: space.y2 };
+          const iou = calculateIoU(detBox, spaceBox);
+          if (iou > bestIou && iou > IOU_THRESHOLD) {
+            bestIou = iou;
+            bestMatch = space;
+          }
+        }
+
+        if (bestMatch) {
+          // Actualizar el espacio existente
+          await prisma.parkingSpace.update({
+            where: { id: bestMatch.id },
+            data: {
+              status: det.class_name,
+              confidence: det.confidence,
+              // Opcional: actualizar un poco las coordenadas para que se vayan adaptando
+              x1: detBox.x1,
+              y1: detBox.y1,
+              x2: detBox.x2,
+              y2: detBox.y2,
+            }
+          });
+          matchedDetections.add(i);
+        } else {
+          // Es un cajón nuevo
+          newSpacesCount++;
+          await prisma.parkingSpace.create({
+            data: {
+              parkingName,
+              spaceIdentifier: `Cajon_${newSpacesCount}`,
+              status: det.class_name,
+              confidence: det.confidence,
+              x1: detBox.x1,
+              y1: detBox.y1,
+              x2: detBox.x2,
+              y2: detBox.y2,
+            }
+          });
+        }
+      }
+
+      // 4. Guardar en el historial (Registro Global de la foto)
+      await prisma.parkingHistory.create({
+        data: {
+          parkingName,
+          totalSpaces,
+          freeSpaces,
+          occupiedSpaces,
+          imagePath,
+        }
+      });
+
+      // Obtenemos el estado final de todos los cajones de este recinto para devolverlo
+      const finalSpaces = await prisma.parkingSpace.findMany({
+        where: { parkingName }
+      });
+
+      res.status(200).json({
+        message: 'Imagen analizada y cajones actualizados correctamente',
+        summary: {
+          totalSpaces, freeSpaces, occupiedSpaces
+        },
+        spaces: finalSpaces
+      });
+    } catch (error: any) {
+      console.error('[ParkingController] Error en uploadAndAnalyze:', error);
+      res.status(500).json({ error: 'Error interno del servidor', details: error.message });
+    }
+  }
+
+  /**
+   * Obtiene el último estado de los estacionamientos (por recinto y cajón).
+   */
+  public async getStatus(req: Request, res: Response): Promise<void> {
+    try {
+      const spaces = await prisma.parkingSpace.findMany();
+      res.status(200).json(spaces);
+    } catch (error: any) {
+      console.error('[ParkingController] Error en getStatus:', error);
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+
+  /**
+   * Obtiene registros filtrados por rango de fechas del historial.
+   */
+  public async exportData(req: Request, res: Response): Promise<void> {
+    try {
+      const { startDate, endDate, parkingName } = req.query;
+
+      const filters: any = {};
+      if (startDate && endDate) {
+        filters.analysisDate = {
+          gte: new Date(startDate as string),
+          lte: new Date(endDate as string),
+        };
+      }
+      if (parkingName) {
+        filters.parkingName = parkingName as string;
+      }
+
+      const records = await prisma.parkingHistory.findMany({
+        where: filters,
+        orderBy: { analysisDate: 'asc' },
+      });
+
+      res.status(200).json(records);
+    } catch (error: any) {
+      console.error('[ParkingController] Error en exportData:', error);
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+}

@@ -1,0 +1,103 @@
+import { Router } from 'express';
+import { ParkingController } from '../controllers/parking.controller';
+import { upload } from '../middlewares/upload.middleware';
+
+const router = Router();
+const controller = new ParkingController();
+
+/**
+ * @swagger
+ * tags:
+ *   name: Estacionamientos
+ *   description: Gestión y análisis de espacios de estacionamiento
+ */
+
+/**
+ * @swagger
+ * /api/parking/analyze-only:
+ *   post:
+ *     summary: (Prueba) Analiza una imagen de estacionamiento sin guardarla en la base de datos.
+ *     tags: [Estacionamientos]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               image:
+ *                 type: string
+ *                 format: binary
+ *                 description: Imagen capturada del estacionamiento.
+ *     responses:
+ *       200:
+ *         description: Análisis retornado correctamente.
+ */
+router.post('/analyze-only', upload.single('image'), controller.analyzeOnly.bind(controller));
+
+/**
+ * @swagger
+ * /api/parking/upload:
+ *   post:
+ *     summary: Sube una imagen para analizarla y actualizar el estado del estacionamiento.
+ *     tags: [Estacionamientos]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               parkingName:
+ *                 type: string
+ *                 description: Nombre o identificador del lugar. Si lo dejas vacío se guardará en "Principal".
+ *               image:
+ *                 type: string
+ *                 format: binary
+ *                 description: Imagen capturada del estacionamiento.
+ *     responses:
+ *       200:
+ *         description: Imagen analizada y guardada correctamente.
+ *       400:
+ *         description: Faltan parámetros (imagen o nombre).
+ */
+router.post('/upload', upload.single('image'), controller.uploadAndAnalyze.bind(controller));
+
+/**
+ * @swagger
+ * /api/parking/status:
+ *   get:
+ *     summary: Obtiene el estado actual (disponible/ocupado) de todos los estacionamientos.
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Lista con el estado más reciente de cada estacionamiento.
+ */
+router.get('/status', controller.getStatus.bind(controller));
+
+/**
+ * @swagger
+ * /api/parking/export:
+ *   get:
+ *     summary: Obtiene el historial de registros para exportación (diaria, mensual, etc.).
+ *     tags: [Estacionamientos]
+ *     parameters:
+ *       - in: query
+ *         name: startDate
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *         description: Fecha de inicio (ISO 8601)
+ *       - in: query
+ *         name: endDate
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *         description: Fecha de fin (ISO 8601)
+ *     responses:
+ *       200:
+ *         description: Historial de registros.
+ */
+router.get('/export', controller.exportData.bind(controller));
+
+export default router;
