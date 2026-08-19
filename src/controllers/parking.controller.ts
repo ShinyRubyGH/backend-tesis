@@ -166,7 +166,15 @@ export class ParkingController {
    */
   public async getStatus(req: Request, res: Response): Promise<void> {
     try {
-      const spaces = await prisma.parkingSpace.findMany();
+      const { parkingName } = req.query;
+      const filters: any = {};
+      if (parkingName) {
+        filters.parkingName = parkingName as string;
+      }
+      
+      const spaces = await prisma.parkingSpace.findMany({
+        where: filters
+      });
       res.status(200).json(spaces);
     } catch (error: any) {
       console.error('[ParkingController] Error en getStatus:', error);
@@ -200,6 +208,29 @@ export class ParkingController {
       res.status(200).json(records);
     } catch (error: any) {
       console.error('[ParkingController] Error en exportData:', error);
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+
+  /**
+   * Obtiene la lista de nombres de estacionamientos disponibles en la base de datos.
+   */
+  public async getLocations(req: Request, res: Response): Promise<void> {
+    try {
+      const locations = await prisma.parkingSpace.findMany({
+        select: {
+          parkingName: true
+        },
+        distinct: ['parkingName']
+      });
+      const names = locations.map((l: any) => l.parkingName);
+      // Si no hay ninguno, devolver al menos "Principal"
+      if (names.length === 0) {
+        names.push('Principal');
+      }
+      res.status(200).json(names);
+    } catch (error: any) {
+      console.error('[ParkingController] Error en getLocations:', error);
       res.status(500).json({ error: 'Error interno del servidor' });
     }
   }

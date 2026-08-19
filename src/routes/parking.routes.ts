@@ -100,4 +100,16 @@ router.get('/status', controller.getStatus.bind(controller));
  */
 router.get('/export', controller.exportData.bind(controller));
 
+/**
+ * @swagger
+ * /api/parking/locations:
+ *   get:
+ *     summary: Obtiene la lista de estacionamientos únicos disponibles.
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Arreglo de strings con los nombres.
+ */
+router.get('/locations', controller.getLocations.bind(controller));
+
 export default router;
