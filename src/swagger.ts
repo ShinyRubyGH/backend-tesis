@@ -14,8 +14,29 @@ const options: swaggerJSDoc.Options = {
         description: 'Servidor Local',
       },
     ],
+    tags: [
+      {
+        name: 'Autenticación',
+        description: 'Gestión de usuarios, login y acceso'
+      },
+      {
+        name: 'Estacionamientos',
+        description: 'Gestión y análisis de espacios de estacionamiento'
+      }
+    ],
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+          description: 'Introduce tu token JWT aquí (sin la palabra Bearer)'
+        }
+      }
+    },
+    security: [{ bearerAuth: [] }]
   },
-  // Documentamos las rutas basándonos en los comentarios de JSDoc en los archivos de rutas
+  // Documentamos las rutas basándonos en los comentarios de JSDoc
   apis: ['./src/routes/*.ts', './src/controllers/*.ts'],
 };
 

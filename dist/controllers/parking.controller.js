@@ -5,6 +5,7 @@ const client_1 = require("@prisma/client");
 const adapter_pg_1 = require("@prisma/adapter-pg");
 const pg_1 = require("pg");
 const ai_service_1 = require("../services/ai.service");
+const socket_service_1 = require("../services/socket.service");
 const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/parking_db';
 const pool = new pg_1.Pool({ connectionString });
 const adapter = new adapter_pg_1.PrismaPg(pool);
@@ -53,10 +54,9 @@ class ParkingController {
                 res.status(400).json({ error: 'No se ha subido ninguna imagen' });
                 return;
             }
-            const { parkingName } = req.body;
+            let { parkingName } = req.body;
             if (!parkingName) {
-                res.status(400).json({ error: 'Se requiere el nombre/ID del estacionamiento (parkingName)' });
-                return;
+                parkingName = 'Principal'; // Valor por defecto si el usuario no proporciona uno
             }
             const imagePath = req.file.path;
             // 1. Llamar al servicio de IA
@@ -126,9 +126,28 @@ class ParkingController {
                     imagePath,
                 }
             });
+            // 5. Registrar en Auditoría (Trazabilidad)
+            const user = req.user;
+            if (user) {
+                await prisma.auditLog.create({
+                    data: {
+                        userId: user.id,
+                        action: 'UPLOAD_IMAGE',
+                        details: `Analizó y actualizó estacionamiento: ${parkingName}`
+                    }
+                });
+            }
             // Obtenemos el estado final de todos los cajones de este recinto para devolverlo
             const finalSpaces = await prisma.parkingSpace.findMany({
                 where: { parkingName }
+            });
+            // 6. Notificar a las Pantallas / TVs en tiempo real (Socket.io)
+            socket_service_1.SocketService.emit('parkingUpdated', {
+                parkingName,
+                totalSpaces,
+                freeSpaces,
+                occupiedSpaces,
+                message: 'Nueva imagen procesada'
             });
             res.status(200).json({
                 message: 'Imagen analizada y cajones actualizados correctamente',
@@ -148,7 +167,14 @@ class ParkingController {
      */
     async getStatus(req, res) {
         try {
-            const spaces = await prisma.parkingSpace.findMany();
+            const { parkingName } = req.query;
+            const filters = {};
+            if (parkingName) {
+                filters.parkingName = parkingName;
+            }
+            const spaces = await prisma.parkingSpace.findMany({
+                where: filters
+            });
             res.status(200).json(spaces);
         }
         catch (error) {
@@ -180,6 +206,29 @@ class ParkingController {
         }
         catch (error) {
             console.error('[ParkingController] Error en exportData:', error);
+            res.status(500).json({ error: 'Error interno del servidor' });
+        }
+    }
+    /**
+     * Obtiene la lista de nombres de estacionamientos disponibles en la base de datos.
+     */
+    async getLocations(req, res) {
+        try {
+            const locations = await prisma.parkingSpace.findMany({
+                select: {
+                    parkingName: true
+                },
+                distinct: ['parkingName']
+            });
+            const names = locations.map((l) => l.parkingName);
+            // Si no hay ninguno, devolver al menos "Principal"
+            if (names.length === 0) {
+                names.push('Principal');
+            }
+            res.status(200).json(names);
+        }
+        catch (error) {
+            console.error('[ParkingController] Error en getLocations:', error);
             res.status(500).json({ error: 'Error interno del servidor' });
         }
     }

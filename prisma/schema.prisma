@@ -32,3 +32,33 @@ model ParkingHistory {
 
   @@map("parking_histories")
 }
+
+enum Role {
+  ADMIN
+  OPERATOR
+  KIOSK_TV
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  role      Role     @default(OPERATOR)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  auditLogs AuditLog[]
+
+  @@map("users")
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String   // Ej. "LOGIN", "UPLOAD_IMAGE", "DELETE_SPACE"
+  details   String?  // Ej. "Subió foto de Estacionamiento Norte"
+  createdAt DateTime @default(now())
+
+  @@map("audit_logs")
+}

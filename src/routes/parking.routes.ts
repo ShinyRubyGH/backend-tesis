@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ParkingController } from '../controllers/parking.controller';
 import { upload } from '../middlewares/upload.middleware';
+import { authenticateToken, requireRole } from '../middlewares/auth.middleware';
 
 const router = Router();
 const controller = new ParkingController();
@@ -11,6 +12,8 @@ const controller = new ParkingController();
  *   name: Estacionamientos
  *   description: Gestión y análisis de espacios de estacionamiento
  */
+
+router.use(authenticateToken);
 
 /**
  * @swagger
@@ -33,7 +36,7 @@ const controller = new ParkingController();
  *       200:
  *         description: Análisis retornado correctamente.
  */
-router.post('/analyze-only', upload.single('image'), controller.analyzeOnly.bind(controller));
+router.post('/analyze-only', requireRole(['ADMIN', 'OPERATOR']), upload.single('image'), controller.analyzeOnly.bind(controller));
 
 /**
  * @swagger
@@ -61,7 +64,7 @@ router.post('/analyze-only', upload.single('image'), controller.analyzeOnly.bind
  *       400:
  *         description: Faltan parámetros (imagen o nombre).
  */
-router.post('/upload', upload.single('image'), controller.uploadAndAnalyze.bind(controller));
+router.post('/upload', requireRole(['ADMIN', 'OPERATOR']), upload.single('image'), controller.uploadAndAnalyze.bind(controller));
 
 /**
  * @swagger
@@ -73,7 +76,7 @@ router.post('/upload', upload.single('image'), controller.uploadAndAnalyze.bind(
  *       200:
  *         description: Lista con el estado más reciente de cada estacionamiento.
  */
-router.get('/status', controller.getStatus.bind(controller));
+router.get('/status', requireRole(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getStatus.bind(controller));
 
 /**
  * @swagger
@@ -98,7 +101,7 @@ router.get('/status', controller.getStatus.bind(controller));
  *       200:
  *         description: Historial de registros.
  */
-router.get('/export', controller.exportData.bind(controller));
+router.get('/export', requireRole(['ADMIN']), controller.exportData.bind(controller));
 
 /**
  * @swagger
@@ -110,6 +113,6 @@ router.get('/export', controller.exportData.bind(controller));
  *       200:
  *         description: Arreglo de strings con los nombres.
  */
-router.get('/locations', controller.getLocations.bind(controller));
+router.get('/locations', requireRole(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getLocations.bind(controller));
 
 export default router;

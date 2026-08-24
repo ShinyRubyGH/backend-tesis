@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { AiService } from '../services/ai.service';
+import { SocketService } from '../services/socket.service';
 
 const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/parking_db';
 const pool = new Pool({ connectionString });
@@ -143,9 +144,30 @@ export class ParkingController {
         }
       });
 
+      // 5. Registrar en Auditoría (Trazabilidad)
+      const user = (req as any).user;
+      if (user) {
+        await prisma.auditLog.create({
+          data: {
+            userId: user.id,
+            action: 'UPLOAD_IMAGE',
+            details: `Analizó y actualizó estacionamiento: ${parkingName}`
+          }
+        });
+      }
+
       // Obtenemos el estado final de todos los cajones de este recinto para devolverlo
       const finalSpaces = await prisma.parkingSpace.findMany({
         where: { parkingName }
+      });
+
+      // 6. Notificar a las Pantallas / TVs en tiempo real (Socket.io)
+      SocketService.emit('parkingUpdated', {
+        parkingName,
+        totalSpaces,
+        freeSpaces,
+        occupiedSpaces,
+        message: 'Nueva imagen procesada'
       });
 
       res.status(200).json({

@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const parking_controller_1 = require("../controllers/parking.controller");
 const upload_middleware_1 = require("../middlewares/upload.middleware");
+const auth_middleware_1 = require("../middlewares/auth.middleware");
 const router = (0, express_1.Router)();
 const controller = new parking_controller_1.ParkingController();
 /**
@@ -11,6 +12,7 @@ const controller = new parking_controller_1.ParkingController();
  *   name: Estacionamientos
  *   description: Gestión y análisis de espacios de estacionamiento
  */
+router.use(auth_middleware_1.authenticateToken);
 /**
  * @swagger
  * /api/parking/analyze-only:
@@ -32,7 +34,7 @@ const controller = new parking_controller_1.ParkingController();
  *       200:
  *         description: Análisis retornado correctamente.
  */
-router.post('/analyze-only', upload_middleware_1.upload.single('image'), controller.analyzeOnly.bind(controller));
+router.post('/analyze-only', (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR']), upload_middleware_1.upload.single('image'), controller.analyzeOnly.bind(controller));
 /**
  * @swagger
  * /api/parking/upload:
@@ -48,7 +50,7 @@ router.post('/analyze-only', upload_middleware_1.upload.single('image'), control
  *             properties:
  *               parkingName:
  *                 type: string
- *                 description: Nombre o identificador del lugar (Ej. A-12).
+ *                 description: Nombre o identificador del lugar. Si lo dejas vacío se guardará en "Principal".
  *               image:
  *                 type: string
  *                 format: binary
@@ -59,7 +61,7 @@ router.post('/analyze-only', upload_middleware_1.upload.single('image'), control
  *       400:
  *         description: Faltan parámetros (imagen o nombre).
  */
-router.post('/upload', upload_middleware_1.upload.single('image'), controller.uploadAndAnalyze.bind(controller));
+router.post('/upload', (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR']), upload_middleware_1.upload.single('image'), controller.uploadAndAnalyze.bind(controller));
 /**
  * @swagger
  * /api/parking/status:
@@ -70,7 +72,7 @@ router.post('/upload', upload_middleware_1.upload.single('image'), controller.up
  *       200:
  *         description: Lista con el estado más reciente de cada estacionamiento.
  */
-router.get('/status', controller.getStatus.bind(controller));
+router.get('/status', (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getStatus.bind(controller));
 /**
  * @swagger
  * /api/parking/export:
@@ -94,5 +96,16 @@ router.get('/status', controller.getStatus.bind(controller));
  *       200:
  *         description: Historial de registros.
  */
-router.get('/export', controller.exportData.bind(controller));
+router.get('/export', (0, auth_middleware_1.requireRole)(['ADMIN']), controller.exportData.bind(controller));
+/**
+ * @swagger
+ * /api/parking/locations:
+ *   get:
+ *     summary: Obtiene la lista de estacionamientos únicos disponibles.
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Arreglo de strings con los nombres.
+ */
+router.get('/locations', (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getLocations.bind(controller));
 exports.default = router;
