@@ -68,6 +68,7 @@ export class ParkingController {
       });
 
       const matchedDetections = new Set<number>();
+      const matchedExistingIds = new Set<number>(); // Nuevo: rastrear espacios que sigan existiendo
       let newSpacesCount = existingSpaces.length;
       const IOU_THRESHOLD = 0.5;
 
@@ -110,6 +111,7 @@ export class ParkingController {
             });
           }
           matchedDetections.add(i);
+          matchedExistingIds.add(bestMatch.id); // Guardamos el ID que hizo match
         } else {
           newSpacesCount++;
           await prisma.parkingSpace.create({
@@ -125,6 +127,17 @@ export class ParkingController {
             }
           });
         }
+      }
+
+      // LIMPIEZA: Eliminar los "cajones fantasma" que ya no fueron detectados por la IA
+      const phantomIds = existingSpaces
+        .filter(space => !matchedExistingIds.has(space.id))
+        .map(space => space.id);
+
+      if (phantomIds.length > 0) {
+        await prisma.parkingSpace.deleteMany({
+          where: { id: { in: phantomIds } }
+        });
       }
 
       await prisma.parkingHistory.create({
@@ -249,19 +262,83 @@ export class ParkingController {
 
   public async getLocations(req: Request, res: Response): Promise<void> {
     try {
-      const locations = await prisma.parkingSpace.findMany({
-        select: {
-          parkingName: true
-        },
-        distinct: ['parkingName']
-      });
-      const names = locations.map((l: any) => l.parkingName);
-      if (names.length === 0) {
-        names.push('Principal');
+      const locations = await prisma.location.findMany();
+      if (locations.length === 0) {
+        // Fallback default
+        res.status(200).json([{ name: 'Principal' }]);
+        return;
       }
-      res.status(200).json(names);
+      res.status(200).json(locations);
     } catch (error: any) {
       console.error('[ParkingController] Error en getLocations:', error);
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+
+  public async addLocation(req: Request, res: Response): Promise<void> {
+    try {
+      const { name, description } = req.body;
+      if (!name) {
+        res.status(400).json({ error: 'El nombre del piso/locación es requerido' });
+        return;
+      }
+      const newLocation = await prisma.location.create({
+        data: { name, description }
+      });
+      res.status(201).json({ message: 'Piso/Locación creado con éxito', data: newLocation });
+    } catch (error: any) {
+      console.error('[ParkingController] Error en addLocation:', error);
+      res.status(500).json({ error: 'Error interno o nombre duplicado' });
+    }
+  }
+
+  public async deleteLocation(req: Request, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+      await prisma.location.delete({
+        where: { id: parseInt(id) }
+      });
+      res.status(200).json({ message: 'Piso/Locación eliminado con éxito' });
+    } catch (error: any) {
+      console.error('[ParkingController] Error en deleteLocation:', error);
+      res.status(500).json({ error: 'Error al eliminar el piso/locación' });
+    }
+  }
+
+  public async getEvents(req: Request, res: Response): Promise<void> {
+    try {
+      const { limit = '20' } = req.query;
+      const pageSize = parseInt(limit as string, 10) || 20;
+      const events = await prisma.spaceEventLog.findMany({
+        take: pageSize,
+        orderBy: { timestamp: 'desc' },
+        include: {
+          parkingSpace: true
+        }
+      });
+      res.status(200).json(events);
+    } catch (error: any) {
+      console.error('[ParkingController] Error en getEvents:', error);
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+
+  public async getAuditLogs(req: Request, res: Response): Promise<void> {
+    try {
+      const { limit = '50' } = req.query;
+      const pageSize = parseInt(limit as string, 10) || 50;
+      const logs = await prisma.auditLog.findMany({
+        take: pageSize,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: {
+            select: { email: true, role: true }
+          }
+        }
+      });
+      res.status(200).json(logs);
+    } catch (error: any) {
+      console.error('[ParkingController] Error en getAuditLogs:', error);
       res.status(500).json({ error: 'Error interno del servidor' });
     }
   }

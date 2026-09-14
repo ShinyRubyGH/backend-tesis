@@ -23,6 +23,15 @@ model ParkingSpace {
   @@map("parking_spaces")
 }
 
+model Location {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+
+  @@map("locations")
+}
+
 model SpaceEventLog {
   id              Int          @id @default(autoincrement())
   parkingSpaceId  Int

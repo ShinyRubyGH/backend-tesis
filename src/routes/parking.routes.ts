@@ -115,4 +115,69 @@ router.get('/export', requireRole(['ADMIN']), controller.exportData.bind(control
  */
 router.get('/locations', requireRole(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getLocations.bind(controller));
 
+/**
+ * @swagger
+ * /api/parking/locations:
+ *   post:
+ *     summary: Añadir un nuevo piso o ubicación (Admin).
+ *     tags: [Estacionamientos]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *               description:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Ubicación creada.
+ */
+router.post('/locations', requireRole(['ADMIN']), controller.addLocation.bind(controller));
+
+/**
+ * @swagger
+ * /api/parking/locations/{id}:
+ *   delete:
+ *     summary: Eliminar un piso o ubicación (Admin).
+ *     tags: [Estacionamientos]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Ubicación eliminada.
+ */
+router.delete('/locations/:id', requireRole(['ADMIN']), controller.deleteLocation.bind(controller));
+
+/**
+ * @swagger
+ * /api/parking/events:
+ *   get:
+ *     summary: Obtiene el feed de eventos recientes.
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Lista de eventos.
+ */
+router.get('/events', requireRole(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getEvents.bind(controller));
+
+/**
+ * @swagger
+ * /api/parking/audit:
+ *   get:
+ *     summary: Obtiene los registros de auditoría (Admin).
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Lista de auditoría.
+ */
+router.get('/audit', requireRole(['ADMIN']), controller.getAuditLogs.bind(controller));
+
 export default router;
