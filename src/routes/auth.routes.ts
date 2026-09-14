@@ -1,9 +1,26 @@
 import { Router } from 'express';
 import { AuthController } from '../controllers/auth.controller';
 import { authenticateToken, requireRole } from '../middlewares/auth.middleware';
+import { validateSchema } from '../middlewares/validate.middleware';
+import { z } from 'zod';
 
 const router = Router();
 const controller = new AuthController();
+
+const registerSchema = z.object({
+  body: z.object({
+    email: z.string().email('Debe ser un email válido'),
+    password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres'),
+    role: z.enum(['ADMIN', 'OPERATOR', 'KIOSK_TV']).optional()
+  })
+});
+
+const loginSchema = z.object({
+  body: z.object({
+    email: z.string().email('Debe ser un email válido'),
+    password: z.string().min(1, 'La contraseña es obligatoria')
+  })
+});
 
 /**
  * @swagger
@@ -40,7 +57,7 @@ const controller = new AuthController();
  *       403:
  *         description: Prohibido (No eres Admin)
  */
-router.post('/register', authenticateToken, requireRole(['ADMIN']), controller.register.bind(controller));
+router.post('/register', authenticateToken, requireRole(['ADMIN']), validateSchema(registerSchema), controller.register.bind(controller));
 
 /**
  * @swagger
@@ -63,6 +80,6 @@ router.post('/register', authenticateToken, requireRole(['ADMIN']), controller.r
  *       200:
  *         description: Login exitoso con token devuelto
  */
-router.post('/login', controller.login.bind(controller));
+router.post('/login', validateSchema(loginSchema), controller.login.bind(controller));
 
 export default router;

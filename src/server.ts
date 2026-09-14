@@ -1,6 +1,7 @@
 import { createServer } from 'http';
 import { SocketService } from './services/socket.service';
 import { CronService } from './services/cron.service';
+import { logger } from './utils/logger';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -17,31 +18,19 @@ const port = process.env.PORT || 3000;
 
 // Enterprise Security: Rate Limiting
 const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutos
-  max: 200, // Limitar cada IP a 200 peticiones por ventana
+  windowMs: 15 * 60 * 1000,
+  max: 200,
   message: { error: 'Demasiadas peticiones desde esta IP, por favor intenta de nuevo más tarde.' }
 });
 
-// Middlewares
 app.use(cors());
 app.use(express.json());
-app.use('/api/', apiLimiter); // Aplicar limite a todas las rutas /api/
-
-// Servir la carpeta uploads estáticamente
+app.use('/api/', apiLimiter);
 app.use('/uploads', express.static('uploads'));
-
-// Swagger documentation route
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
-
-// API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/parking', parkingRoutes);
 
-
-
-
-
-// Enterprise Health check endpoint
 app.get('/api/health', (req, res) => {
   res.status(200).json({ 
     status: 'OK', 
@@ -50,18 +39,13 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Crear el servidor HTTP puro a partir de la app de Express
 const httpServer = createServer(app);
-
-// Inicializar WebSockets (Fase 4 - Tiempo Real)
 SocketService.init(httpServer);
 
-// Inicializar Tareas Automáticas (Fase 3 - Cron Jobs)
 const cronService = new CronService();
 cronService.startJobs();
 
 httpServer.listen(port, () => {
-  console.log(`[Server]: Servidor ejecutándose en http://localhost:${port}`);
-  console.log(`[Swagger]: Documentación en http://localhost:${port}/api-docs`);
+  logger.info(`[Server]: Servidor ejecutándose en http://localhost:${port}`);
+  logger.info(`[Swagger]: Documentación en http://localhost:${port}/api-docs`);
 });
-

@@ -18,7 +18,20 @@ model ParkingSpace {
   y2              Float
   lastUpdated     DateTime @updatedAt
   
+  eventLogs       SpaceEventLog[]
+
   @@map("parking_spaces")
+}
+
+model SpaceEventLog {
+  id              Int          @id @default(autoincrement())
+  parkingSpaceId  Int
+  parkingSpace    ParkingSpace @relation(fields: [parkingSpaceId], references: [id], onDelete: Cascade)
+  previousStatus  String
+  newStatus       String
+  timestamp       DateTime     @default(now())
+
+  @@map("space_event_logs")
 }
 
 model ParkingHistory {
