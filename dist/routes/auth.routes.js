@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const auth_controller_1 = require("../controllers/auth.controller");
+const auth_middleware_1 = require("../middlewares/auth.middleware");
 const router = (0, express_1.Router)();
 const controller = new auth_controller_1.AuthController();
 /**
@@ -14,7 +15,7 @@ const controller = new auth_controller_1.AuthController();
  * @swagger
  * /api/auth/register:
  *   post:
- *     summary: Registra un nuevo usuario en el sistema
+ *     summary: (SOLO ADMIN) Registra un nuevo usuario en el sistema
  *     tags: [Autenticación]
  *     requestBody:
  *       required: true
@@ -33,8 +34,12 @@ const controller = new auth_controller_1.AuthController();
  *     responses:
  *       201:
  *         description: Usuario creado exitosamente
+ *       401:
+ *         description: No autorizado
+ *       403:
+ *         description: Prohibido (No eres Admin)
  */
-router.post('/register', controller.register.bind(controller));
+router.post('/register', auth_middleware_1.authenticateToken, (0, auth_middleware_1.requireRole)(['ADMIN']), controller.register.bind(controller));
 /**
  * @swagger
  * /api/auth/login:
