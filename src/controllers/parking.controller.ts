@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { AiService } from '../services/ai.service';
 import { SocketService } from '../services/socket.service';
 
-const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/parking_db';
+const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/postgres';
 const pool = new Pool({ connectionString });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
@@ -88,12 +88,16 @@ export class ParkingController {
           }
         }
 
+        const rawStatus = (det.class_name || '').toString().toLowerCase();
+        const isFree = rawStatus === 'free_space' || rawStatus === 'vacio' || rawStatus === 'vacío' || rawStatus === 'libre' || rawStatus === 'empty';
+        const normalizedStatus = isFree ? 'free_space' : 'occupied_space';
+
         if (bestMatch) {
-          if (bestMatch.status !== det.class_name) {
+          if (bestMatch.status !== normalizedStatus) {
             await prisma.parkingSpace.update({
               where: { id: bestMatch.id },
               data: {
-                status: det.class_name,
+                status: normalizedStatus,
                 confidence: det.confidence,
                 x1: detBox.x1,
                 y1: detBox.y1,
@@ -106,7 +110,7 @@ export class ParkingController {
               data: {
                 parkingSpaceId: bestMatch.id,
                 previousStatus: bestMatch.status,
-                newStatus: det.class_name
+                newStatus: normalizedStatus
               }
             });
           }
@@ -118,7 +122,7 @@ export class ParkingController {
             data: {
               parkingName,
               spaceIdentifier: `Cajon_${newSpacesCount}`,
-              status: det.class_name,
+              status: normalizedStatus,
               confidence: det.confidence,
               x1: detBox.x1,
               y1: detBox.y1,
@@ -295,8 +299,13 @@ export class ParkingController {
   public async deleteLocation(req: Request, res: Response): Promise<void> {
     try {
       const { id } = req.params;
+      const numId = parseInt(id as string, 10);
+      if (isNaN(numId)) {
+        res.status(400).json({ error: 'ID inválido' });
+        return;
+      }
       await prisma.location.delete({
-        where: { id: parseInt(id) }
+        where: { id: numId }
       });
       res.status(200).json({ message: 'Piso/Locación eliminado con éxito' });
     } catch (error: any) {

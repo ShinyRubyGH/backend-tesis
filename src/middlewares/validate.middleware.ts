@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { AnyZodObject, ZodError } from 'zod';
+import { ZodTypeAny, ZodError } from 'zod';
 
-export const validateSchema = (schema: AnyZodObject) => {
+export const validateSchema = (schema: ZodTypeAny) => {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       await schema.parseAsync({
@@ -10,12 +10,13 @@ export const validateSchema = (schema: AnyZodObject) => {
         params: req.params,
       });
       next();
-    } catch (error) {
-      if (error instanceof ZodError) {
+    } catch (error: any) {
+      if (error instanceof ZodError || error?.name === 'ZodError') {
+        const issues = (error as any).issues || (error as any).errors || [];
         res.status(400).json({
           error: 'Datos inválidos o incompletos',
-          details: error.errors.map(err => ({
-            field: err.path.join('.'),
+          details: issues.map((err: any) => ({
+            field: Array.isArray(err.path) ? err.path.join('.') : '',
             message: err.message
           }))
         });

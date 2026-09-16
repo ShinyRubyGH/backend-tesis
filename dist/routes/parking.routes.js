@@ -108,4 +108,65 @@ router.get('/export', (0, auth_middleware_1.requireRole)(['ADMIN']), controller.
  *         description: Arreglo de strings con los nombres.
  */
 router.get('/locations', (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getLocations.bind(controller));
+/**
+ * @swagger
+ * /api/parking/locations:
+ *   post:
+ *     summary: Añadir un nuevo piso o ubicación (Admin).
+ *     tags: [Estacionamientos]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *               description:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Ubicación creada.
+ */
+router.post('/locations', (0, auth_middleware_1.requireRole)(['ADMIN']), controller.addLocation.bind(controller));
+/**
+ * @swagger
+ * /api/parking/locations/{id}:
+ *   delete:
+ *     summary: Eliminar un piso o ubicación (Admin).
+ *     tags: [Estacionamientos]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Ubicación eliminada.
+ */
+router.delete('/locations/:id', (0, auth_middleware_1.requireRole)(['ADMIN']), controller.deleteLocation.bind(controller));
+/**
+ * @swagger
+ * /api/parking/events:
+ *   get:
+ *     summary: Obtiene el feed de eventos recientes.
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Lista de eventos.
+ */
+router.get('/events', (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR', 'KIOSK_TV']), controller.getEvents.bind(controller));
+/**
+ * @swagger
+ * /api/parking/audit:
+ *   get:
+ *     summary: Obtiene los registros de auditoría (Admin).
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Lista de auditoría.
+ */
+router.get('/audit', (0, auth_middleware_1.requireRole)(['ADMIN']), controller.getAuditLogs.bind(controller));
 exports.default = router;

@@ -6,12 +6,11 @@ const adapter_pg_1 = require("@prisma/adapter-pg");
 const pg_1 = require("pg");
 const ai_service_1 = require("../services/ai.service");
 const socket_service_1 = require("../services/socket.service");
-const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/parking_db';
+const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:1234@localhost:5432/postgres';
 const pool = new pg_1.Pool({ connectionString });
 const adapter = new adapter_pg_1.PrismaPg(pool);
 const prisma = new client_1.PrismaClient({ adapter });
 const aiService = new ai_service_1.AiService();
-// Función auxiliar para calcular el IoU (Intersection over Union) entre dos rectángulos
 function calculateIoU(box1, box2) {
     const xA = Math.max(box1.x1, box2.x1);
     const yA = Math.max(box1.y1, box2.y1);
@@ -24,9 +23,6 @@ function calculateIoU(box1, box2) {
     return iou;
 }
 class ParkingController {
-    /**
-     * Sube una imagen y la analiza mediante la IA, sin guardar en BD (Para pruebas).
-     */
     async analyzeOnly(req, res) {
         try {
             if (!req.file) {
@@ -45,9 +41,6 @@ class ParkingController {
             res.status(500).json({ error: 'Error interno del servidor', details: error.message });
         }
     }
-    /**
-     * Sube una imagen, la analiza mediante la IA y guarda/actualiza los espacios individuales en BD.
-     */
     async uploadAndAnalyze(req, res) {
         try {
             if (!req.file) {
@@ -56,18 +49,16 @@ class ParkingController {
             }
             let { parkingName } = req.body;
             if (!parkingName) {
-                parkingName = 'Principal'; // Valor por defecto si el usuario no proporciona uno
+                parkingName = 'Principal';
             }
             const imagePath = req.file.path;
-            // 1. Llamar al servicio de IA
             const aiResult = await aiService.analyzeParkingImage(imagePath);
             const { detections, freeSpaces, occupiedSpaces, totalSpaces } = aiResult;
-            // 2. Obtener espacios actuales de este estacionamiento
             const existingSpaces = await prisma.parkingSpace.findMany({
                 where: { parkingName }
             });
-            // 3. Emparejamiento (Tracking) de los cajones detectados contra los existentes en la base de datos
             const matchedDetections = new Set();
+            const matchedExistingIds = new Set(); // Nuevo: rastrear espacios que sigan existiendo
             let newSpacesCount = existingSpaces.length;
             const IOU_THRESHOLD = 0.5;
             for (let i = 0; i < detections.length; i++) {
@@ -83,30 +74,40 @@ class ParkingController {
                         bestMatch = space;
                     }
                 }
+                const rawStatus = (det.class_name || '').toString().toLowerCase();
+                const isFree = rawStatus === 'free_space' || rawStatus === 'vacio' || rawStatus === 'vacío' || rawStatus === 'libre' || rawStatus === 'empty';
+                const normalizedStatus = isFree ? 'free_space' : 'occupied_space';
                 if (bestMatch) {
-                    // Actualizar el espacio existente
-                    await prisma.parkingSpace.update({
-                        where: { id: bestMatch.id },
-                        data: {
-                            status: det.class_name,
-                            confidence: det.confidence,
-                            // Opcional: actualizar un poco las coordenadas para que se vayan adaptando
-                            x1: detBox.x1,
-                            y1: detBox.y1,
-                            x2: detBox.x2,
-                            y2: detBox.y2,
-                        }
-                    });
+                    if (bestMatch.status !== normalizedStatus) {
+                        await prisma.parkingSpace.update({
+                            where: { id: bestMatch.id },
+                            data: {
+                                status: normalizedStatus,
+                                confidence: det.confidence,
+                                x1: detBox.x1,
+                                y1: detBox.y1,
+                                x2: detBox.x2,
+                                y2: detBox.y2,
+                            }
+                        });
+                        await prisma.spaceEventLog.create({
+                            data: {
+                                parkingSpaceId: bestMatch.id,
+                                previousStatus: bestMatch.status,
+                                newStatus: normalizedStatus
+                            }
+                        });
+                    }
                     matchedDetections.add(i);
+                    matchedExistingIds.add(bestMatch.id); // Guardamos el ID que hizo match
                 }
                 else {
-                    // Es un cajón nuevo
                     newSpacesCount++;
                     await prisma.parkingSpace.create({
                         data: {
                             parkingName,
                             spaceIdentifier: `Cajon_${newSpacesCount}`,
-                            status: det.class_name,
+                            status: normalizedStatus,
                             confidence: det.confidence,
                             x1: detBox.x1,
                             y1: detBox.y1,
@@ -116,7 +117,15 @@ class ParkingController {
                     });
                 }
             }
-            // 4. Guardar en el historial (Registro Global de la foto)
+            // LIMPIEZA: Eliminar los "cajones fantasma" que ya no fueron detectados por la IA
+            const phantomIds = existingSpaces
+                .filter(space => !matchedExistingIds.has(space.id))
+                .map(space => space.id);
+            if (phantomIds.length > 0) {
+                await prisma.parkingSpace.deleteMany({
+                    where: { id: { in: phantomIds } }
+                });
+            }
             await prisma.parkingHistory.create({
                 data: {
                     parkingName,
@@ -126,7 +135,6 @@ class ParkingController {
                     imagePath,
                 }
             });
-            // 5. Registrar en Auditoría (Trazabilidad)
             const user = req.user;
             if (user) {
                 await prisma.auditLog.create({
@@ -137,18 +145,29 @@ class ParkingController {
                     }
                 });
             }
-            // Obtenemos el estado final de todos los cajones de este recinto para devolverlo
             const finalSpaces = await prisma.parkingSpace.findMany({
                 where: { parkingName }
             });
-            // 6. Notificar a las Pantallas / TVs en tiempo real (Socket.io)
-            socket_service_1.SocketService.emit('parkingUpdated', {
-                parkingName,
-                totalSpaces,
-                freeSpaces,
-                occupiedSpaces,
-                message: 'Nueva imagen procesada'
-            });
+            // Emit to specific room (Phase 4)
+            if (typeof socket_service_1.SocketService.emitToRoom === 'function') {
+                socket_service_1.SocketService.emitToRoom(parkingName, 'parkingUpdated', {
+                    parkingName,
+                    totalSpaces,
+                    freeSpaces,
+                    occupiedSpaces,
+                    message: 'Nueva imagen procesada'
+                });
+            }
+            else {
+                // Fallback for now if SocketService isn't updated yet
+                socket_service_1.SocketService.emit('parkingUpdated', {
+                    parkingName,
+                    totalSpaces,
+                    freeSpaces,
+                    occupiedSpaces,
+                    message: 'Nueva imagen procesada'
+                });
+            }
             res.status(200).json({
                 message: 'Imagen analizada y cajones actualizados correctamente',
                 summary: {
@@ -162,9 +181,6 @@ class ParkingController {
             res.status(500).json({ error: 'Error interno del servidor', details: error.message });
         }
     }
-    /**
-     * Obtiene el último estado de los estacionamientos (por recinto y cajón).
-     */
     async getStatus(req, res) {
         try {
             const { parkingName } = req.query;
@@ -182,12 +198,9 @@ class ParkingController {
             res.status(500).json({ error: 'Error interno del servidor' });
         }
     }
-    /**
-     * Obtiene registros filtrados por rango de fechas del historial.
-     */
     async exportData(req, res) {
         try {
-            const { startDate, endDate, parkingName } = req.query;
+            const { startDate, endDate, parkingName, page = "1", limit = "50" } = req.query;
             const filters = {};
             if (startDate && endDate) {
                 filters.analysisDate = {
@@ -198,37 +211,118 @@ class ParkingController {
             if (parkingName) {
                 filters.parkingName = parkingName;
             }
-            const records = await prisma.parkingHistory.findMany({
-                where: filters,
-                orderBy: { analysisDate: 'asc' },
+            const pageNumber = parseInt(page, 10) || 1;
+            const pageSize = parseInt(limit, 10) || 50;
+            const skip = (pageNumber - 1) * pageSize;
+            const [totalRecords, records] = await Promise.all([
+                prisma.parkingHistory.count({ where: filters }),
+                prisma.parkingHistory.findMany({
+                    where: filters,
+                    orderBy: { analysisDate: 'asc' },
+                    skip,
+                    take: pageSize
+                })
+            ]);
+            res.status(200).json({
+                meta: {
+                    total: totalRecords,
+                    page: pageNumber,
+                    limit: pageSize,
+                    totalPages: Math.ceil(totalRecords / pageSize)
+                },
+                data: records
             });
-            res.status(200).json(records);
         }
         catch (error) {
             console.error('[ParkingController] Error en exportData:', error);
             res.status(500).json({ error: 'Error interno del servidor' });
         }
     }
-    /**
-     * Obtiene la lista de nombres de estacionamientos disponibles en la base de datos.
-     */
     async getLocations(req, res) {
         try {
-            const locations = await prisma.parkingSpace.findMany({
-                select: {
-                    parkingName: true
-                },
-                distinct: ['parkingName']
-            });
-            const names = locations.map((l) => l.parkingName);
-            // Si no hay ninguno, devolver al menos "Principal"
-            if (names.length === 0) {
-                names.push('Principal');
+            const locations = await prisma.location.findMany();
+            if (locations.length === 0) {
+                // Fallback default
+                res.status(200).json([{ name: 'Principal' }]);
+                return;
             }
-            res.status(200).json(names);
+            res.status(200).json(locations);
         }
         catch (error) {
             console.error('[ParkingController] Error en getLocations:', error);
+            res.status(500).json({ error: 'Error interno del servidor' });
+        }
+    }
+    async addLocation(req, res) {
+        try {
+            const { name, description } = req.body;
+            if (!name) {
+                res.status(400).json({ error: 'El nombre del piso/locación es requerido' });
+                return;
+            }
+            const newLocation = await prisma.location.create({
+                data: { name, description }
+            });
+            res.status(201).json({ message: 'Piso/Locación creado con éxito', data: newLocation });
+        }
+        catch (error) {
+            console.error('[ParkingController] Error en addLocation:', error);
+            res.status(500).json({ error: 'Error interno o nombre duplicado' });
+        }
+    }
+    async deleteLocation(req, res) {
+        try {
+            const { id } = req.params;
+            const numId = parseInt(id, 10);
+            if (isNaN(numId)) {
+                res.status(400).json({ error: 'ID inválido' });
+                return;
+            }
+            await prisma.location.delete({
+                where: { id: numId }
+            });
+            res.status(200).json({ message: 'Piso/Locación eliminado con éxito' });
+        }
+        catch (error) {
+            console.error('[ParkingController] Error en deleteLocation:', error);
+            res.status(500).json({ error: 'Error al eliminar el piso/locación' });
+        }
+    }
+    async getEvents(req, res) {
+        try {
+            const { limit = '20' } = req.query;
+            const pageSize = parseInt(limit, 10) || 20;
+            const events = await prisma.spaceEventLog.findMany({
+                take: pageSize,
+                orderBy: { timestamp: 'desc' },
+                include: {
+                    parkingSpace: true
+                }
+            });
+            res.status(200).json(events);
+        }
+        catch (error) {
+            console.error('[ParkingController] Error en getEvents:', error);
+            res.status(500).json({ error: 'Error interno del servidor' });
+        }
+    }
+    async getAuditLogs(req, res) {
+        try {
+            const { limit = '50' } = req.query;
+            const pageSize = parseInt(limit, 10) || 50;
+            const logs = await prisma.auditLog.findMany({
+                take: pageSize,
+                orderBy: { createdAt: 'desc' },
+                include: {
+                    user: {
+                        select: { email: true, role: true }
+                    }
+                }
+            });
+            res.status(200).json(logs);
+        }
+        catch (error) {
+            console.error('[ParkingController] Error en getAuditLogs:', error);
             res.status(500).json({ error: 'Error interno del servidor' });
         }
     }
