@@ -19,7 +19,7 @@ const port = process.env.PORT || 3000;
 // Enterprise Security: Rate Limiting
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 200,
+  max: 5000,
   message: { error: 'Demasiadas peticiones desde esta IP, por favor intenta de nuevo más tarde.' }
 });
 

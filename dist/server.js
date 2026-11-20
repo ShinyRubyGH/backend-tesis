@@ -21,7 +21,7 @@ const port = process.env.PORT || 3000;
 // Enterprise Security: Rate Limiting
 const apiLimiter = (0, express_rate_limit_1.default)({
     windowMs: 15 * 60 * 1000,
-    max: 200,
+    max: 5000,
     message: { error: 'Demasiadas peticiones desde esta IP, por favor intenta de nuevo más tarde.' }
 });
 app.use((0, cors_1.default)());
