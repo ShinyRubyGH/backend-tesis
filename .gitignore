@@ -5,4 +5,5 @@ node_modules
 /src/generated/prisma
 
 # Uploaded images stay local and out of version control
-/uploads/
+/uploads/*
+!/uploads/.gitkeep
