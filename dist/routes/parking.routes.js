@@ -184,4 +184,15 @@ router.get('/events', optionalAuthForKiosk, (0, auth_middleware_1.requireRole)([
  *         description: Lista de auditoría.
  */
 router.get('/audit', auth_middleware_1.authenticateToken, (0, auth_middleware_1.requireRole)(['ADMIN']), controller.getAuditLogs.bind(controller));
+/**
+ * @swagger
+ * /api/parking/delete-camera-records:
+ *   post:
+ *     summary: Elimina los registros de estacionamientos creados por una detección IA al eliminar su cámara.
+ *     tags: [Estacionamientos]
+ *     responses:
+ *       200:
+ *         description: Registros eliminados correctamente.
+ */
+router.post('/delete-camera-records', auth_middleware_1.authenticateToken, (0, auth_middleware_1.requireRole)(['ADMIN', 'OPERATOR']), controller.deleteCameraRecords.bind(controller));
 exports.default = router;

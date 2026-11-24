@@ -47,10 +47,11 @@ class ParkingController {
                 res.status(400).json({ error: 'No se ha subido ninguna imagen' });
                 return;
             }
-            let { parkingName } = req.body;
+            let { parkingName, appendMode } = req.body;
             if (!parkingName) {
-                parkingName = 'Principal';
+                parkingName = 'Nivel 1 (Principal)';
             }
+            const isAppend = appendMode === 'true' || appendMode === true;
             const imagePath = req.file.path;
             const aiResult = await aiService.analyzeParkingImage(imagePath);
             const { detections, freeSpaces, occupiedSpaces, totalSpaces } = aiResult;
@@ -58,7 +59,8 @@ class ParkingController {
                 where: { parkingName }
             });
             const matchedDetections = new Set();
-            const matchedExistingIds = new Set(); // Nuevo: rastrear espacios que sigan existiendo
+            const matchedExistingIds = new Set();
+            const createdSpaceIds = [];
             let newSpacesCount = existingSpaces.length;
             const IOU_THRESHOLD = 0.5;
             for (let i = 0; i < detections.length; i++) {
@@ -66,12 +68,14 @@ class ParkingController {
                 const detBox = { x1: det.bbox[0], y1: det.bbox[1], x2: det.bbox[2], y2: det.bbox[3] };
                 let bestMatch = null;
                 let bestIou = 0;
-                for (const space of existingSpaces) {
-                    const spaceBox = { x1: space.x1, y1: space.y1, x2: space.x2, y2: space.y2 };
-                    const iou = calculateIoU(detBox, spaceBox);
-                    if (iou > bestIou && iou > IOU_THRESHOLD) {
-                        bestIou = iou;
-                        bestMatch = space;
+                if (!isAppend) {
+                    for (const space of existingSpaces) {
+                        const spaceBox = { x1: space.x1, y1: space.y1, x2: space.x2, y2: space.y2 };
+                        const iou = calculateIoU(detBox, spaceBox);
+                        if (iou > bestIou && iou > IOU_THRESHOLD) {
+                            bestIou = iou;
+                            bestMatch = space;
+                        }
                     }
                 }
                 const rawStatus = (det.class_name || '').toString().toLowerCase();
@@ -99,11 +103,11 @@ class ParkingController {
                         });
                     }
                     matchedDetections.add(i);
-                    matchedExistingIds.add(bestMatch.id); // Guardamos el ID que hizo match
+                    matchedExistingIds.add(bestMatch.id);
                 }
                 else {
                     newSpacesCount++;
-                    await prisma.parkingSpace.create({
+                    const created = await prisma.parkingSpace.create({
                         data: {
                             parkingName,
                             spaceIdentifier: `Cajon_${newSpacesCount}`,
@@ -115,18 +119,21 @@ class ParkingController {
                             y2: detBox.y2,
                         }
                     });
+                    createdSpaceIds.push(created.id);
                 }
             }
-            // LIMPIEZA: Eliminar los "cajones fantasma" que ya no fueron detectados por la IA
-            const phantomIds = existingSpaces
-                .filter(space => !matchedExistingIds.has(space.id))
-                .map(space => space.id);
-            if (phantomIds.length > 0) {
-                await prisma.parkingSpace.deleteMany({
-                    where: { id: { in: phantomIds } }
-                });
+            // LIMPIEZA: Solo eliminar cajones fantasma si NO estamos agregando una nueva cámara adicional al recinto
+            if (!isAppend) {
+                const phantomIds = existingSpaces
+                    .filter(space => !matchedExistingIds.has(space.id))
+                    .map(space => space.id);
+                if (phantomIds.length > 0) {
+                    await prisma.parkingSpace.deleteMany({
+                        where: { id: { in: phantomIds } }
+                    });
+                }
             }
-            await prisma.parkingHistory.create({
+            const historyRec = await prisma.parkingHistory.create({
                 data: {
                     parkingName,
                     totalSpaces,
@@ -136,12 +143,12 @@ class ParkingController {
                 }
             });
             const user = req.user;
-            if (user) {
+            if (user && user.id) {
                 await prisma.auditLog.create({
                     data: {
                         userId: user.id,
                         action: 'UPLOAD_IMAGE',
-                        details: `Analizó y actualizó estacionamiento: ${parkingName}`
+                        details: `Analizó y actualizó estacionamiento: ${parkingName} (${createdSpaceIds.length} nuevos registros)`
                     }
                 });
             }
@@ -159,7 +166,6 @@ class ParkingController {
                 });
             }
             else {
-                // Fallback for now if SocketService isn't updated yet
                 socket_service_1.SocketService.emit('parkingUpdated', {
                     parkingName,
                     totalSpaces,
@@ -173,6 +179,8 @@ class ParkingController {
                 summary: {
                     totalSpaces, freeSpaces, occupiedSpaces
                 },
+                createdSpaceIds,
+                historyId: historyRec.id,
                 spaces: finalSpaces
             });
         }
@@ -324,6 +332,63 @@ class ParkingController {
         catch (error) {
             console.error('[ParkingController] Error en getAuditLogs:', error);
             res.status(500).json({ error: 'Error interno del servidor' });
+        }
+    }
+    async deleteCameraRecords(req, res) {
+        try {
+            const { spaceIds, historyId, parkingName, count } = req.body;
+            let deletedCount = 0;
+            if (Array.isArray(spaceIds) && spaceIds.length > 0) {
+                const numericIds = spaceIds.map((id) => Number(id)).filter((id) => !isNaN(id));
+                if (numericIds.length > 0) {
+                    const delRes = await prisma.parkingSpace.deleteMany({
+                        where: { id: { in: numericIds } }
+                    });
+                    deletedCount = delRes.count;
+                }
+            }
+            else if (parkingName && count && Number(count) > 0) {
+                // Fallback: eliminar los últimos N registros creados en ese recinto
+                const latestSpaces = await prisma.parkingSpace.findMany({
+                    where: { parkingName },
+                    orderBy: { id: 'desc' },
+                    take: Number(count)
+                });
+                const idsToDelete = latestSpaces.map(s => s.id);
+                if (idsToDelete.length > 0) {
+                    const delRes = await prisma.parkingSpace.deleteMany({
+                        where: { id: { in: idsToDelete } }
+                    });
+                    deletedCount = delRes.count;
+                }
+            }
+            if (historyId && !isNaN(Number(historyId))) {
+                await prisma.parkingHistory.deleteMany({
+                    where: { id: Number(historyId) }
+                });
+            }
+            const user = req.user;
+            if (user && user.id) {
+                await prisma.auditLog.create({
+                    data: {
+                        userId: user.id,
+                        action: 'DELETE_CAMERA_RECORDS',
+                        details: `Eliminó ${deletedCount} registros de estacionamientos asociados a cámara en ${parkingName || 'recinto'}`
+                    }
+                });
+            }
+            socket_service_1.SocketService.emit('parkingUpdated', {
+                parkingName: parkingName || 'Principal',
+                message: `Se eliminaron ${deletedCount} registros de estacionamientos`
+            });
+            res.status(200).json({
+                message: 'Registros de estacionamientos eliminados correctamente',
+                deletedCount
+            });
+        }
+        catch (error) {
+            console.error('[ParkingController] Error en deleteCameraRecords:', error);
+            res.status(500).json({ error: 'Error al eliminar los registros de la cámara' });
         }
     }
 }
